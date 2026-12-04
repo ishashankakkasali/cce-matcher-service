@@ -627,6 +627,17 @@ Timing is judged against the **clinical occurrence time** of the completing even
 
 **Completability** depends on `step_status` alone. A step whose SLA is already `MISSED` is still completable by a late event. The previous model treated `MISSED` as terminal. So a late event created a second row, instead of recording the arrival against the step that was actually missed.
 
+**Order violations follow the order events reach CCE.** A step can be completed while a mandatory predecessor is still outstanding. Then `OrderViolationDetector` records an `ORDER_VIOLATION` on it at once. It decides from the order the events reached CCE. It does not compare clinical times. The earlier step's event may come much later, or never, and the violation cannot wait for it. (SLA timing is different: it is judged by clinical time, above.)
+
+This has two effects:
+
+- Steps done in the right order, but delivered the other way round, get a violation. It stays.
+- Steps done out of order, but delivered in the right order, get no violation.
+
+*Example.* Vitals must come before the review. The nurse takes the vitals at 09:00, and the doctor does the review at 09:05. The review's event arrives first. The vitals are still outstanding, so the review gets an `ORDER_VIOLATION`. The vitals' event arrives later and shows 09:00. The violation stays.
+
+This is a known issue: [cce-step-sla-service known issues, issue 3](https://github.com/openphc/cce-step-sla-service/blob/release-2.1.0/docs/known-issues.md#3-order-violations-follow-the-order-events-reach-cce-matcher-service).
+
 **Intelligence action evaluation:** On step completion and on `ORDER_VIOLATION` detection, the intelligence action evaluator is invoked. See §6.3 for details.
 
 **Required behavior:** only `requiredBehavior=must` (from `PlanDefinition.action.requiredBehavior`) is mandatory. Anything else, an absent value included, is optional.
@@ -663,7 +674,7 @@ Each such step is created with `step_status = NOT_STARTED` and no SLA judgement 
   - Only mandatory steps are scheduled at all. `StepSlaScheduleService` writes no transition row for a step whose `requiredBehavior` is not `must`. Nothing was required of it, so nothing can be breached.
 - **Ordering after a completion.** `MatcherEngine` runs backfill *after* the order-violation check (`OrderViolationDetector`).
   - So a freshly backfilled row is never counted as an incomplete prerequisite for the completion that revealed it. This pass does not invent an `ORDER_VIOLATION`.
-  - Subsequent completions do see those rows. So a genuinely out-of-order journey raises `ORDER_VIOLATION` from the next completion onward.
+  - Later completions do see those rows. A step completed while such a row is still outstanding gets an `ORDER_VIOLATION`, from the order the events arrived (see *Order violations follow the order events reach CCE*, above).
 - **Idempotent.** A mandatory step that already has any row, in any state, is left alone. That covers a row that is pre-existing, terminal, or created earlier in the same transaction by progressive instantiation. There is one row per step (`repeat_index` 0), regardless of `timing.repeat.count`. This is a placeholder for work never recorded, not a scheduled recurrence.
 
 ### 6.2 Protocol Instance
